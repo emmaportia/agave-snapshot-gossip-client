@@ -6,6 +6,7 @@ pub mod healthcheck;
 pub mod http_proxy;
 pub mod ip_echo;
 pub mod local_storage;
+pub mod metadata_models;
 pub mod rpc;
 pub mod scraper;
 pub mod stun;
