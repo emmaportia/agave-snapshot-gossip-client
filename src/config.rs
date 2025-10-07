@@ -11,8 +11,8 @@ use serde::Deserialize;
 use crate::constants::{
     DEFAULT_CONFIG_PATH, DEFAULT_GOSSIP_PORT, DEFAULT_KEYPAIR_PATH, DEFAULT_LISTEN_IP,
     DEFAULT_RPC_PORT, DEFAULT_STUN_PORT, DEFAULT_STUN_SERVER, DEVNET_ENTRYPOINTS,
-    DEVNET_GENESIS_HASH, MAINNET_ENTRYPOINTS, MAINNET_GENESIS_HASH, TESTNET_ENTRYPOINTS,
-    TESTNET_GENESIS_HASH,
+    DEVNET_GENESIS_HASH, MAINNET_ENTRYPOINTS, MAINNET_GENESIS_HASH, SCRAPER_CACHE_TTL_SECS,
+    TESTNET_ENTRYPOINTS, TESTNET_GENESIS_HASH,
 };
 use crate::stun::{StunClient, StunError};
 
@@ -48,6 +48,13 @@ pub struct Config {
 
     // Reverse proxy HTTP GET requests instead of redirecting
     pub enable_proxy: Option<bool>,
+
+    // Snapshot metadata endpoint configuration
+    pub metadata_enabled: Option<bool>,
+    pub metadata_ttl_secs: Option<u64>,
+    pub metadata_redirect_enabled: Option<bool>,
+    pub fallback_local_http_enabled: Option<bool>,
+    pub redirect_whitelist: Option<Vec<String>>,
 }
 
 #[derive(Clone)]
@@ -64,6 +71,11 @@ pub struct ResolvedConfig {
     pub enable_upnp: bool,
     pub storage_path: Option<Uri>,
     pub enable_proxy: bool,
+    pub metadata_enabled: bool,
+    pub metadata_ttl_secs: u64,
+    pub metadata_redirect_enabled: bool,
+    pub fallback_local_http_enabled: bool,
+    pub redirect_whitelist: Option<Vec<String>>,
 }
 
 #[derive(Debug)]
@@ -356,6 +368,11 @@ impl Config {
             enable_upnp: self.enable_upnp.unwrap_or(false),
             storage_path,
             enable_proxy: self.enable_proxy.unwrap_or(false),
+            metadata_enabled: self.metadata_enabled.unwrap_or(false),
+            metadata_ttl_secs: self.metadata_ttl_secs.unwrap_or(SCRAPER_CACHE_TTL_SECS),
+            metadata_redirect_enabled: self.metadata_redirect_enabled.unwrap_or(true),
+            fallback_local_http_enabled: self.fallback_local_http_enabled.unwrap_or(false),
+            redirect_whitelist: self.redirect_whitelist.clone(),
         })
     }
 }
@@ -391,6 +408,11 @@ pub fn load_config(config_path: Option<&str>) -> Config {
                 shred_version: None,
                 storage_path: None,
                 enable_proxy: None,
+                metadata_enabled: None,
+                metadata_ttl_secs: None,
+                metadata_redirect_enabled: None,
+                fallback_local_http_enabled: None,
+                redirect_whitelist: None,
             }
         }
         Err(e) => panic!("Error reading {}: {}", path, e),
@@ -420,6 +442,11 @@ mod tests {
             enable_upnp: None,
             storage_path,
             enable_proxy: None,
+            metadata_enabled: None,
+            metadata_ttl_secs: None,
+            metadata_redirect_enabled: None,
+            fallback_local_http_enabled: None,
+            redirect_whitelist: None,
         }
     }
 
@@ -534,5 +561,117 @@ mod tests {
         assert_eq!(uri.scheme_str(), Some("file"));
 
         env::set_current_dir(original_dir).unwrap();
+    }
+
+    #[test]
+    fn test_metadata_config_parsing() {
+        // Test parsing with all metadata fields specified
+        let config_str = r#"
+            metadata_enabled = true
+            metadata_ttl_secs = 10
+            metadata_redirect_enabled = false
+            fallback_local_http_enabled = true
+            redirect_whitelist = ["https://example.com", "https://trusted.com"]
+        "#;
+
+        let config: Config = toml::from_str(config_str).unwrap();
+        assert_eq!(config.metadata_enabled, Some(true));
+        assert_eq!(config.metadata_ttl_secs, Some(10));
+        assert_eq!(config.metadata_redirect_enabled, Some(false));
+        assert_eq!(config.fallback_local_http_enabled, Some(true));
+        assert_eq!(
+            config.redirect_whitelist,
+            Some(vec![
+                "https://example.com".to_string(),
+                "https://trusted.com".to_string()
+            ])
+        );
+    }
+
+    #[test]
+    fn test_metadata_config_defaults() {
+        // Test parsing with no metadata fields specified
+        let config_str = r#"
+            network = "testnet"
+        "#;
+
+        let config: Config = toml::from_str(config_str).unwrap();
+        assert_eq!(config.metadata_enabled, None);
+        assert_eq!(config.metadata_ttl_secs, None);
+        assert_eq!(config.metadata_redirect_enabled, None);
+        assert_eq!(config.fallback_local_http_enabled, None);
+        assert_eq!(config.redirect_whitelist, None);
+    }
+
+    #[test]
+    fn test_metadata_config_partial() {
+        // Test parsing with some metadata fields specified
+        let config_str = r#"
+            metadata_enabled = true
+            metadata_ttl_secs = 15
+        "#;
+
+        let config: Config = toml::from_str(config_str).unwrap();
+        assert_eq!(config.metadata_enabled, Some(true));
+        assert_eq!(config.metadata_ttl_secs, Some(15));
+        assert_eq!(config.metadata_redirect_enabled, None);
+        assert_eq!(config.fallback_local_http_enabled, None);
+        assert_eq!(config.redirect_whitelist, None);
+    }
+
+    #[test]
+    fn test_metadata_config_empty_whitelist() {
+        // Test parsing with empty whitelist
+        let config_str = r#"
+            redirect_whitelist = []
+        "#;
+
+        let config: Config = toml::from_str(config_str).unwrap();
+        assert_eq!(config.redirect_whitelist, Some(vec![]));
+    }
+
+    #[tokio::test]
+    async fn test_resolved_config_metadata_defaults() {
+        // Test that ResolvedConfig correctly applies defaults for metadata fields
+        let config_str = r#"
+            network = "testnet"
+            public_ip = "127.0.0.1"
+        "#;
+
+        let config: Config = toml::from_str(config_str).unwrap();
+        let resolved = config.resolve().await.unwrap();
+
+        // Check that defaults are applied correctly
+        assert_eq!(resolved.metadata_enabled, false);
+        assert_eq!(resolved.metadata_ttl_secs, SCRAPER_CACHE_TTL_SECS);
+        assert_eq!(resolved.metadata_redirect_enabled, true);
+        assert_eq!(resolved.fallback_local_http_enabled, false);
+        assert_eq!(resolved.redirect_whitelist, None);
+    }
+
+    #[tokio::test]
+    async fn test_resolved_config_metadata_custom_values() {
+        // Test that ResolvedConfig correctly uses custom values for metadata fields
+        let config_str = r#"
+            network = "testnet"
+            public_ip = "127.0.0.1"
+            metadata_enabled = true
+            metadata_ttl_secs = 20
+            metadata_redirect_enabled = false
+            fallback_local_http_enabled = true
+            redirect_whitelist = ["https://example.com"]
+        "#;
+
+        let config: Config = toml::from_str(config_str).unwrap();
+        let resolved = config.resolve().await.unwrap();
+
+        assert_eq!(resolved.metadata_enabled, true);
+        assert_eq!(resolved.metadata_ttl_secs, 20);
+        assert_eq!(resolved.metadata_redirect_enabled, false);
+        assert_eq!(resolved.fallback_local_http_enabled, true);
+        assert_eq!(
+            resolved.redirect_whitelist,
+            Some(vec!["https://example.com".to_string()])
+        );
     }
 }

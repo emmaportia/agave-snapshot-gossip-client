@@ -73,3 +73,22 @@ storage_path = "https://your-storage-server.com"
 
 # Optional: Reverse proxy GET requests instead of redirecting (default: false)
 #enable_proxy = true
+
+#
+# SNAPSHOT METADATA ENDPOINT CONFIGURATION
+#
+
+# Optional: Enable the snapshot metadata endpoint (default: false)
+#metadata_enabled = true
+
+# Optional: Cache TTL for metadata in seconds (default: 5)
+#metadata_ttl_secs = 5
+
+# Optional: Enable redirects in metadata endpoint (default: true)
+#metadata_redirect_enabled = true
+
+# Optional: Enable fallback to local HTTP for serving snapshot files (default: false)
+#fallback_local_http_enabled = false
+
+# Optional: Whitelist of allowed redirect URLs to prevent open redirect attacks (default: None)
+#redirect_whitelist = ["https://example.com", "https://trusted-storage.com"]
